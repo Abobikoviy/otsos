@@ -1,0 +1,83 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android SDK packages
+        run: sdkmanager --install "platforms;android-36" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Find and extract project ZIP
+        shell: bash
+        run: |
+          PREFERRED_ZIP="$GITHUB_WORKSPACE/GrandStrategy1936-Historical-Events-Battles-Fixed.zip"
+          if [ -f "$PREFERRED_ZIP" ]; then
+            PROJECT_ZIP="$PREFERRED_ZIP"
+          else
+            mapfile -t ARCHIVES < <(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -iname '*.zip' -print | sort)
+            if [ "${#ARCHIVES[@]}" -ne 1 ]; then
+              echo "Upload GrandStrategy1936-Historical-Events-Battles-Fixed.zip to the repository root."
+              echo "Alternatively, keep exactly one ZIP in the repository root; found ${#ARCHIVES[@]}."
+              printf '%s\n' "${ARCHIVES[@]}"
+              exit 1
+            fi
+            PROJECT_ZIP="${ARCHIVES[0]}"
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/extracted"
+          unzip -q "$PROJECT_ZIP" -d "$GITHUB_WORKSPACE/extracted"
+
+          SETTINGS_FILE=$(find "$GITHUB_WORKSPACE/extracted" -type f -name 'settings.gradle.kts' -print -quit)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "Could not find settings.gradle.kts inside the ZIP."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "The extracted Gradle root does not contain app/build.gradle.kts: $PROJECT_DIR"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project found at: $PROJECT_DIR"
+
+      - name: Run unit tests and build debug APK
+        run: gradle --no-daemon --stacktrace -p "$PROJECT_DIR" clean testDebugUnitTest assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GrandStrategy1936-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
